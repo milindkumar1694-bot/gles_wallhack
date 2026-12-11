@@ -42,6 +42,7 @@ set(COMMON_CXX_FLAGS
     -fno-rtti
     -ffunction-sections
     -fdata-sections
+    -flto=thin
     -Wall
     -Wextra
     -Wno-unused-parameter
@@ -52,6 +53,7 @@ set(COMMON_CXX_FLAGS
 
 # Linker flags
 set(COMMON_LINK_FLAGS
+    -flto=thin
     -Wl,--gc-sections
     -Wl,--exclude-libs,ALL
     -Wl,--strip-all
@@ -75,7 +77,7 @@ endif()
 # Sources
 set(SOURCES
     module.cpp
-    loader.cpp
+    plt_hook.cpp
     resolver_hook.cpp
     egl_hook.cpp
     payload.cpp
@@ -85,7 +87,7 @@ set(SOURCES
 
 # Headers
 set(HEADERS
-    loader.h
+    plt_hook.h
     resolver_hook.h
     egl_hook.h
     payload.h
