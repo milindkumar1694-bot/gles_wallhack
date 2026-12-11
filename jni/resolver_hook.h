@@ -1,10 +1,14 @@
 #pragma once
 
-namespace zygisk {
-struct Api;
-}
+// Install Dobby inline hooks on libEGL.so and patch libunity.so's GOT/PLT
+// (only libunity.so is patched; system libraries and dlopen/dlsym in system
+// libs are never hooked).
+void resolver_hook_install();
 
-// Install PLT/GOT hooks via Zygisk Api during postAppSpecialize and scan
-// loaded ELFs. Future dlopen/android_dlopen_ext calls automatically scan
-// newly loaded libraries (e.g., libunity.so) via dl_iterate_phdr.
-void resolver_hook_install(zygisk::Api* api);
+// Scan loaded ELFs for libunity.so and patch its GOT/PLT entries.
+void resolver_hook_scan_unity();
+
+// Original eglGetProcAddress trampoline saved by Dobby.
+typedef void* (*eglGetProcAddress_fn)(const char*);
+void resolver_hook_set_orig_eglGetProcAddress(eglGetProcAddress_fn fn);
+eglGetProcAddress_fn resolver_hook_orig_eglGetProcAddress();

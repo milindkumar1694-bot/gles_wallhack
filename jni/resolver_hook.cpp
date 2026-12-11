@@ -1,18 +1,11 @@
-#include <sys/types.h>
-#include <zygisk.hpp>
-
 #include "resolver_hook.h"
 
-#include <android/dlext.h>
 #include <dlfcn.h>
 #include <EGL/egl.h>
-#include <sys/sysmacros.h>
-#include <unistd.h>
 
-#include <cstdio>
+#include <atomic>
 #include <cstring>
 #include <mutex>
-#include <unordered_set>
 
 #include "egl_hook.h"
 #include "log.h"
@@ -21,7 +14,10 @@
 
 namespace {
 
-static void* lookup_hook_for_gl_symbol(const char* name) {
+std::atomic<eglGetProcAddress_fn> g_orig_gpa{nullptr};
+std::atomic<bool> g_unity_patched{false};
+
+void* lookup_hook_for_gl_symbol(const char* name) {
     if (!name) return nullptr;
     if (strcmp(name, "glDrawElements") == 0) return reinterpret_cast<void*>(&glDrawElements_hook);
     if (strcmp(name, "glDrawArrays") == 0) return reinterpret_cast<void*>(&glDrawArrays_hook);
@@ -42,7 +38,7 @@ static void* lookup_hook_for_gl_symbol(const char* name) {
     return nullptr;
 }
 
-static bool is_gles_or_egl_addr(void* addr) {
+bool is_gles_or_egl_addr(void* addr) {
     if (!addr) return false;
     Dl_info dinfo{};
     if (!dladdr(addr, &dinfo) || !dinfo.dli_fname) return false;
@@ -56,7 +52,10 @@ static bool is_gles_or_egl_addr(void* addr) {
 }
 
 extern "C" void* my_eglGetProcAddress(const char* procname) {
-    void* real_fn = reinterpret_cast<void*>(::eglGetProcAddress(procname));
+    resolver_hook_scan_unity();
+
+    eglGetProcAddress_fn orig = resolver_hook_orig_eglGetProcAddress();
+    void* real_fn = orig ? orig(procname) : nullptr;
     if (!procname) return real_fn;
 
     if (procname[0] == 'g' && procname[1] == 'l') {
@@ -67,18 +66,20 @@ extern "C" void* my_eglGetProcAddress(const char* procname) {
         }
     } else if (procname[0] == 'e' && procname[1] == 'g' && procname[2] == 'l') {
         if (strcmp(procname, "eglMakeCurrent") == 0) {
-            if (real_fn) egl_hook_set_orig_make_current(real_fn);
             return reinterpret_cast<void*>(&my_eglMakeCurrent);
         }
         if (strcmp(procname, "eglSwapBuffers") == 0) {
-            if (real_fn) egl_hook_set_orig_swap_buffers(real_fn);
             return reinterpret_cast<void*>(&my_eglSwapBuffers);
+        }
+        if (strcmp(procname, "eglInitialize") == 0) {
+            return reinterpret_cast<void*>(&my_eglInitialize);
         }
     }
     return real_fn;
 }
 
-extern "C" void* my_dlsym(void* handle, const char* symbol) {
+// Patched ONLY into libunity.so's GOT/PLT (never system libraries).
+extern "C" void* my_unity_dlsym(void* handle, const char* symbol) {
     void* real_fn = ::dlsym(handle, symbol);
     if (!symbol || !real_fn) return real_fn;
 
@@ -93,43 +94,24 @@ extern "C" void* my_dlsym(void* handle, const char* symbol) {
             return reinterpret_cast<void*>(&my_eglGetProcAddress);
         }
         if (strcmp(symbol, "eglMakeCurrent") == 0 && is_gles_or_egl_addr(real_fn)) {
-            egl_hook_set_orig_make_current(real_fn);
             return reinterpret_cast<void*>(&my_eglMakeCurrent);
         }
         if (strcmp(symbol, "eglSwapBuffers") == 0 && is_gles_or_egl_addr(real_fn)) {
-            egl_hook_set_orig_swap_buffers(real_fn);
             return reinterpret_cast<void*>(&my_eglSwapBuffers);
+        }
+        if (strcmp(symbol, "eglInitialize") == 0 && is_gles_or_egl_addr(real_fn)) {
+            return reinterpret_cast<void*>(&my_eglInitialize);
         }
     }
     return real_fn;
 }
 
-static void scan_newly_loaded_libs();
-
-extern "C" void* my_dlopen(const char* filename, int flag) {
-    void* handle = ::dlopen(filename, flag);
-    if (handle) {
-        scan_newly_loaded_libs();
-    }
-    return handle;
-}
-
-extern "C" void* my_android_dlopen_ext(const char* filename, int flag,
-                                       const android_dlextinfo* extinfo) {
-    void* handle = ::android_dlopen_ext(filename, flag, extinfo);
-    if (handle) {
-        scan_newly_loaded_libs();
-    }
-    return handle;
-}
-
-static const PltHookTarget g_plt_targets[] = {
-    {"dlopen",                  reinterpret_cast<void*>(&my_dlopen),                     nullptr},
-    {"android_dlopen_ext",      reinterpret_cast<void*>(&my_android_dlopen_ext),         nullptr},
-    {"dlsym",                   reinterpret_cast<void*>(&my_dlsym),                      nullptr},
+const PltHookTarget g_unity_targets[] = {
+    {"dlsym",                   reinterpret_cast<void*>(&my_unity_dlsym),                nullptr},
     {"eglGetProcAddress",       reinterpret_cast<void*>(&my_eglGetProcAddress),          nullptr},
     {"eglMakeCurrent",          reinterpret_cast<void*>(&my_eglMakeCurrent),             nullptr},
     {"eglSwapBuffers",          reinterpret_cast<void*>(&my_eglSwapBuffers),             nullptr},
+    {"eglInitialize",           reinterpret_cast<void*>(&my_eglInitialize),              nullptr},
     {"glDrawElements",          reinterpret_cast<void*>(&glDrawElements_hook),           nullptr},
     {"glDrawArrays",            reinterpret_cast<void*>(&glDrawArrays_hook),             nullptr},
     {"glDrawElementsInstanced", reinterpret_cast<void*>(&glDrawElementsInstanced_hook),  nullptr},
@@ -147,88 +129,41 @@ static const PltHookTarget g_plt_targets[] = {
     {"glVertexAttribPointer",   reinterpret_cast<void*>(&glVertexAttribPointer_hook),    nullptr},
     {"glBindVertexBuffer",      reinterpret_cast<void*>(&glBindVertexBuffer_hook),       nullptr},
 };
-static constexpr size_t kPltTargetCount = sizeof(g_plt_targets) / sizeof(g_plt_targets[0]);
+constexpr size_t kUnityTargetCount = sizeof(g_unity_targets) / sizeof(g_unity_targets[0]);
 
-static void scan_newly_loaded_libs() {
-    plt_hook_scan_loaded(g_plt_targets, kPltTargetCount);
-}
-
-static bool should_skip_map_path(const char* path, const char* self_path) {
-    if (!path || path[0] != '/') return true;
-    if (self_path && strcmp(path, self_path) == 0) return true;
-    const char* base = strrchr(path, '/');
-    base = base ? (base + 1) : path;
-    static const char* kSkip[] = {
-        "linker", "linker64", "libc.so", "libm.so", "libdl.so",
-        "liblog.so", "libz.so", "libc++.so", "libc++_shared.so",
-        "libGLESv1_CM.so", "libGLESv2.so", "libGLESv3.so", "libGLES_mali.so",
-        nullptr
-    };
-    for (int i = 0; kSkip[i]; ++i) {
-        if (strcmp(base, kSkip[i]) == 0) return true;
-    }
-    return false;
-}
-
-static std::mutex g_install_mutex;
-static bool g_installed = false;
+std::mutex g_install_mutex;
+bool g_installed = false;
 
 } // namespace
 
-void resolver_hook_install(zygisk::Api* api) {
+void resolver_hook_set_orig_eglGetProcAddress(eglGetProcAddress_fn fn) {
+    if (fn) g_orig_gpa.store(fn, std::memory_order_release);
+}
+
+eglGetProcAddress_fn resolver_hook_orig_eglGetProcAddress() {
+    eglGetProcAddress_fn fn = g_orig_gpa.load(std::memory_order_acquire);
+    return fn ? fn : reinterpret_cast<eglGetProcAddress_fn>(::eglGetProcAddress);
+}
+
+void resolver_hook_scan_unity() {
+    if (g_unity_patched.load(std::memory_order_acquire)) return;
+
+    // Only attempt once libunity.so is actually mapped in memory.
+    void* unity = ::dlopen("libunity.so", RTLD_NOLOAD | RTLD_LOCAL);
+    if (!unity) return;
+
+    plt_hook_scan_loaded(g_unity_targets, kUnityTargetCount);
+    g_unity_patched.store(true, std::memory_order_release);
+    GLOGI("resolver_hook_scan_unity: patched libunity.so GOT/PLT");
+}
+
+void resolver_hook_install() {
     std::lock_guard<std::mutex> lk(g_install_mutex);
     if (g_installed) return;
 
-    if (api) {
-        Dl_info self_info{};
-        const char* self_path = nullptr;
-        if (dladdr(reinterpret_cast<const void*>(&resolver_hook_install), &self_info)) {
-            self_path = self_info.dli_fname;
-        }
-
-        FILE* fp = fopen("/proc/self/maps", "r");
-        if (fp) {
-            std::unordered_set<uint64_t> seen_dev_ino;
-            char line[1024];
-            while (fgets(line, sizeof(line), fp)) {
-                unsigned long long start = 0, end = 0, offset = 0;
-                unsigned int major_dev = 0, minor_dev = 0;
-                unsigned long long inode = 0;
-                char perms[8]{};
-                int path_off = 0;
-                if (sscanf(line, "%llx-%llx %7s %llx %x:%x %llu %n",
-                           &start, &end, perms, &offset,
-                           &major_dev, &minor_dev, &inode, &path_off) < 7) {
-                    continue;
-                }
-                if (inode == 0 || perms[2] != 'x') continue;
-                char* path = line + path_off;
-                size_t plen = strlen(path);
-                while (plen > 0 && (path[plen - 1] == '\n' || path[plen - 1] == '\r')) {
-                    path[--plen] = '\0';
-                }
-                if (should_skip_map_path(path, self_path)) continue;
-
-                const dev_t dev = makedev(major_dev, minor_dev);
-                const ino_t ino = static_cast<ino_t>(inode);
-                const uint64_t key = (static_cast<uint64_t>(dev) << 32) ^ static_cast<uint64_t>(ino);
-                if (!seen_dev_ino.insert(key).second) continue;
-
-                for (size_t i = 0; i < kPltTargetCount; ++i) {
-                    api->pltHookRegister(dev, ino, g_plt_targets[i].symbol,
-                                         g_plt_targets[i].new_func, nullptr);
-                }
-            }
-            fclose(fp);
-        }
-        if (!api->pltHookCommit()) {
-            GLOGW("resolver_hook_install: pltHookCommit returned false");
-        }
-    }
-
-    // Also mark/scan currently loaded ELFs for future incremental dlopen scans.
-    scan_newly_loaded_libs();
+    egl_hook_install(reinterpret_cast<void*>(&my_eglGetProcAddress));
+    resolver_hook_scan_unity();
 
     g_installed = true;
-    GLOGI("resolver_hook_install: PLT/GOT hooks installed");
+    GLOGI("resolver_hook_install: hooks armed");
 }

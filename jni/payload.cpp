@@ -4,6 +4,7 @@
 #include <EGL/egl.h>
 #include <GLES2/gl2.h>
 #include <GLES3/gl3.h>
+#include <pthread.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -20,6 +21,7 @@
 
 #include "egl_hook.h"
 #include "log.h"
+#include "resolver_hook.h"
 #include "sig.h"
 
 namespace {
@@ -83,7 +85,8 @@ Fn get_orig(std::atomic<void*>& slot, const char* name, void* self_hook) {
             if (gles) resolved = ::dlsym(gles, name);
         }
         if (!resolved || resolved == self_hook) {
-            resolved = reinterpret_cast<void*>(::eglGetProcAddress(name));
+            auto orig_gpa = resolver_hook_orig_eglGetProcAddress();
+            resolved = orig_gpa ? orig_gpa(name) : nullptr;
         }
         if (resolved && resolved != self_hook) {
             set_orig_once(slot, resolved, self_hook);
@@ -117,11 +120,16 @@ std::unordered_map<GLuint, std::vector<GLuint>> g_program_shaders;
 std::unordered_map<GLuint, ProgramMatch> g_program_cache;
 
 // ---------------------------------------------------------------------------
-// Per-thread state (lock-free thread_local)
+// Per-thread state (POD thread_local — zero __cxa_thread_atexit)
 // ---------------------------------------------------------------------------
-struct ThreadPayloadState {
+struct ReplayRing {
     static constexpr size_t kReplayCapacity = 256;
+    ReplayEntry buffer[kReplayCapacity]{};
+    size_t head = 0;
+    size_t count = 0;
+};
 
+struct ThreadPayloadState {
     GLuint active_program = 0;
     ProgramMatch active_match{};
 
@@ -135,23 +143,34 @@ struct ThreadPayloadState {
     GLuint bound_ebo = 0;
     GLint last_stride = -1;
 
-    // Replay ring buffer
-    ReplayEntry replay_buffer[kReplayCapacity]{};
-    size_t replay_head = 0;
-    size_t replay_count = 0;
-
-    ~ThreadPayloadState() {
-        for (size_t i = 0; i < replay_count; ++i) {
-            size_t idx = (replay_head + i) % kReplayCapacity;
-            if (replay_buffer[idx].indices_copy) {
-                std::free(replay_buffer[idx].indices_copy);
-                replay_buffer[idx].indices_copy = nullptr;
-            }
-        }
-    }
+    // Lazily allocated only when replay=1
+    ReplayRing* replay = nullptr;
 };
 
-thread_local ThreadPayloadState t_state;
+thread_local ThreadPayloadState t_state{};
+
+void replay_ring_destroy(void* ptr) {
+    auto* ring = reinterpret_cast<ReplayRing*>(ptr);
+    if (!ring) return;
+    for (size_t i = 0; i < ring->count; ++i) {
+        size_t idx = (ring->head + i) % ReplayRing::kReplayCapacity;
+        if (ring->buffer[idx].indices_copy) {
+            std::free(ring->buffer[idx].indices_copy);
+            ring->buffer[idx].indices_copy = nullptr;
+        }
+    }
+    delete ring;
+}
+
+ReplayRing* get_replay_ring(ThreadPayloadState& ts) {
+    if (ts.replay) return ts.replay;
+    static pthread_key_t key;
+    static std::once_flag once;
+    std::call_once(once, []() { pthread_key_create(&key, replay_ring_destroy); });
+    ts.replay = new ReplayRing();
+    pthread_setspecific(key, ts.replay);
+    return ts.replay;
+}
 
 // ---------------------------------------------------------------------------
 // Program signature evaluation (runs once per linked/used program)
@@ -344,22 +363,24 @@ void record_draw_learn(GLsizei count, GLenum type, GLint stride, uint64_t shader
 // ---------------------------------------------------------------------------
 void replay_push(ThreadPayloadState& ts, const ReplayEntry& entry) {
     if (g_config.replay == 0) return;
-    if (ts.replay_count == ThreadPayloadState::kReplayCapacity) {
-        if (ts.replay_buffer[ts.replay_head].indices_copy) {
-            std::free(ts.replay_buffer[ts.replay_head].indices_copy);
-            ts.replay_buffer[ts.replay_head].indices_copy = nullptr;
+    ReplayRing* ring = get_replay_ring(ts);
+    if (ring->count == ReplayRing::kReplayCapacity) {
+        if (ring->buffer[ring->head].indices_copy) {
+            std::free(ring->buffer[ring->head].indices_copy);
+            ring->buffer[ring->head].indices_copy = nullptr;
         }
-        ts.replay_buffer[ts.replay_head] = entry;
-        ts.replay_head = (ts.replay_head + 1) % ThreadPayloadState::kReplayCapacity;
+        ring->buffer[ring->head] = entry;
+        ring->head = (ring->head + 1) % ReplayRing::kReplayCapacity;
     } else {
-        size_t idx = (ts.replay_head + ts.replay_count) % ThreadPayloadState::kReplayCapacity;
-        ts.replay_buffer[idx] = entry;
-        ts.replay_count++;
+        size_t idx = (ring->head + ring->count) % ReplayRing::kReplayCapacity;
+        ring->buffer[idx] = entry;
+        ring->count++;
     }
 }
 
 void replay_drain(ThreadPayloadState& ts) {
-    if (g_config.replay == 0 || ts.replay_count == 0) return;
+    if (g_config.replay == 0 || !ts.replay || ts.replay->count == 0) return;
+    ReplayRing* ring = ts.replay;
 
     auto fn_de = get_orig<PFN_glDrawElements>(
         g_orig_glDrawElements, "glDrawElements", reinterpret_cast<void*>(&glDrawElements_hook));
@@ -372,9 +393,9 @@ void replay_drain(ThreadPayloadState& ts) {
         g_orig_glBindBuffer, "glBindBuffer", reinterpret_cast<void*>(&glBindBuffer_hook));
 
     GLuint prev_ebo = ts.bound_ebo;
-    for (size_t i = 0; i < ts.replay_count; ++i) {
-        size_t idx = (ts.replay_head + i) % ThreadPayloadState::kReplayCapacity;
-        ReplayEntry& e = ts.replay_buffer[idx];
+    for (size_t i = 0; i < ring->count; ++i) {
+        size_t idx = (ring->head + i) % ReplayRing::kReplayCapacity;
+        ReplayEntry& e = ring->buffer[idx];
 
         apply_wallhack_depth(ts, e.depth_mode);
         if (e.type == ReplayEntry::DRAW_ELEMENTS && fn_de) {
@@ -404,8 +425,8 @@ void replay_drain(ThreadPayloadState& ts) {
     if (fn_bind && prev_ebo != ts.bound_ebo) {
         fn_bind(GL_ELEMENT_ARRAY_BUFFER, ts.bound_ebo);
     }
-    ts.replay_count = 0;
-    ts.replay_head = 0;
+    ring->count = 0;
+    ring->head = 0;
 }
 
 } // namespace
@@ -529,7 +550,10 @@ void payload_ensure_gl_originals() {
     auto resolve = [&](std::atomic<void*>& slot, const char* name, void* self_hook) {
         if (slot.load(std::memory_order_acquire) != nullptr) return;
         void* fn = gles ? ::dlsym(gles, name) : nullptr;
-        if (!fn || fn == self_hook) fn = reinterpret_cast<void*>(::eglGetProcAddress(name));
+        if (!fn || fn == self_hook) {
+            auto orig_gpa = resolver_hook_orig_eglGetProcAddress();
+            fn = orig_gpa ? orig_gpa(name) : nullptr;
+        }
         if (fn && fn != self_hook) set_orig_once(slot, fn, self_hook);
     };
 
