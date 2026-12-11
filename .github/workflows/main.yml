@@ -6,7 +6,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Setup NDK
-        uses: android-actions/setup-android@v3
+        uses: nttld/setup-ndk@v1
         with:
           ndk-version: r26c
       - name: Get Zygisk Next headers
