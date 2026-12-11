@@ -2,6 +2,7 @@
 
 #include <dlfcn.h>
 #include <EGL/egl.h>
+#include <GLES2/gl2.h>
 
 // Function pointer types.
 typedef void* (*dlsym_fn)(void* handle, const char* symbol);

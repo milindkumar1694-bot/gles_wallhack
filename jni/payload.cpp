@@ -10,6 +10,7 @@
 #include <unistd.h>
 
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <fstream>
 #include <mutex>
@@ -506,7 +507,7 @@ void glShaderSource_hook(GLuint shader, GLsizei count,
         size_t total_len = 0;
         for (GLsizei i = 0; i < count; ++i) {
             if (string[i]) {
-                total_len += (length && length[i] >= 0) ? length[i] : strlen(string[i]);
+                total_len += (length && length[i] >= 0) ? static_cast<size_t>(length[i]) : strlen(string[i]);
             }
         }
         if (total_len > 0) {
@@ -514,7 +515,7 @@ void glShaderSource_hook(GLuint shader, GLsizei count,
             size_t off = 0;
             for (GLsizei i = 0; i < count; ++i) {
                 if (string[i]) {
-                    size_t l = (length && length[i] >= 0) ? length[i] : strlen(string[i]);
+                    size_t l = (length && length[i] >= 0) ? static_cast<size_t>(length[i]) : strlen(string[i]);
                     memcpy(buf.data() + off, string[i], l);
                     off += l;
                 }

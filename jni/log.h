@@ -25,7 +25,7 @@ class GLog {
 public:
     // Construct with the module directory. The log path becomes
     // <moddir>/log/run.log. The directory is created if missing.
-    explicit GLog(const std::string& moddir);
+    explicit GLog(const std::string& moddir = "");
 
     ~GLog();
 

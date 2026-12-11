@@ -47,13 +47,26 @@ public:
             GLOGW("gles_wallhack: nice_name is null, bailing");
             return;
         }
-        if (strcmp(args->nice_name, TARGET_PROCESS) != 0) {
-            GLOGD("gles_wallhack: process '%s' != target '%s', bailing", args->nice_name, TARGET_PROCESS);
+        const char* process = env->GetStringUTFChars(args->nice_name, nullptr);
+        if (!process) {
+            GLOGW("gles_wallhack: GetStringUTFChars failed, bailing");
+            return;
+        }
+        const bool is_target = (strcmp(process, TARGET_PROCESS) == 0);
+        if (!is_target) {
+            GLOGD("gles_wallhack: process '%s' != target '%s', bailing", process, TARGET_PROCESS);
+            env->ReleaseStringUTFChars(args->nice_name, process);
             return;
         }
 
+#if defined(__aarch64__)
+        constexpr int is_64_bit = 1;
+#else
+        constexpr int is_64_bit = 0;
+#endif
         GLOGI("gles_wallhack: postAppSpecialize for %s (64-bit=%d)",
-              args->nice_name, args->is_64_bit);
+              process, is_64_bit);
+        env->ReleaseStringUTFChars(args->nice_name, process);
 
         // 3. Initialize payload subsystem (loads config, signatures, resolves GL)
         if (moddir) {

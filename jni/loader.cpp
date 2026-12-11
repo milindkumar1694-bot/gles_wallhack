@@ -4,9 +4,11 @@
 #include <link.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
+#include <sys/syscall.h>
 #include <sys/types.h>
 #include <unistd.h>
 
+#include <cerrno>
 #include <cstring>
 #include <fstream>
 #include <vector>
@@ -27,6 +29,10 @@
 #define MY_SYS_MEMFD_CREATE 319
 #endif
 
+#ifndef MFD_CLOEXEC
+#define MFD_CLOEXEC 0x0001U
+#endif
+
 static int my_memfd_create(const char* name, unsigned int flags) {
     return (int)syscall(MY_SYS_MEMFD_CREATE, name, flags);
 }
@@ -38,6 +44,7 @@ static int my_memfd_create(const char* name, unsigned int flags) {
 #if defined(__aarch64__)
 using Elf_Ehdr = Elf64_Ehdr;
 using Elf_Phdr = Elf64_Phdr;
+using Elf_Dyn = Elf64_Dyn;
 using Elf_Addr = Elf64_Addr;
 using Elf_Off = Elf64_Off;
 using Elf_Xword = Elf64_Xword;
@@ -51,6 +58,7 @@ using Elf_Sym = Elf64_Sym;
 #else
 using Elf_Ehdr = Elf32_Ehdr;
 using Elf_Phdr = Elf32_Phdr;
+using Elf_Dyn = Elf32_Dyn;
 using Elf_Addr = Elf32_Addr;
 using Elf_Off = Elf32_Off;
 using Elf_Xword = Elf32_Xword;
@@ -111,10 +119,6 @@ std::vector<uint8_t> read_file_impl(const char* path) {
     return buf;
 }
 
-constexpr int PROT_READ = 0x1;
-constexpr int PROT_WRITE = 0x2;
-constexpr int PROT_EXEC = 0x4;
-
 // Map prot flags from ELF segment p_flags.
 int seg_prot_from_flags(Elf_Xword flags) {
     int prot = 0;
@@ -172,9 +176,9 @@ PayloadHandle payload_load(const char* path) {
 #endif
     h.is64 = is64;
 
-    GLOGI("payload_load: %s class=%d phnum=%d phentsize=%d phoff=%d",
+    GLOGI("payload_load: %s class=%d phnum=%d phentsize=%d phoff=%llu",
           path, ehdr->e_ident[EI_CLASS], ehdr->e_phnum,
-          ehdr->e_phentsize, ehdr->e_phoff);
+          ehdr->e_phentsize, (unsigned long long)ehdr->e_phoff);
 
     // 3. memfd_create + write + unlink source + link /proc/self/fd/<fd>.
     int fd = my_memfd_create("gleswh_payload", MFD_CLOEXEC);
@@ -247,13 +251,14 @@ PayloadHandle payload_load(const char* path) {
         Elf_Addr map_start = si.vaddr & ~(Elf_Addr)0xfff;
         Elf_Addr map_end = (si.vaddr + si.memsz + 0xfff) & ~(Elf_Addr)0xfff;
         size_t map_sz = (size_t)(map_end - map_start);
-        Elf_Off map_off = si.offset & ~(Elf_Off)0xfff;
 
         void* map = mmap(nullptr, map_sz, si.prot,
                          MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
         if (map == MAP_FAILED) {
             GLOGE("payload_load: mmap anonymous failed: %s", strerror(errno));
-            goto fail;
+            for (auto& s : segs) munmap(s.map_addr, s.map_size);
+            close(fd);
+            return h;
         }
         // Copy file content into the anonymous mapping (memfd backing would
         // also work, but anonymous + copy keeps the fd lifetime simple).
@@ -278,7 +283,8 @@ PayloadHandle payload_load(const char* path) {
 
     if (segs.empty()) {
         GLOGE("payload_load: no PT_LOAD segments");
-        goto fail;
+        close(fd);
+        return h;
     }
 
     h.base = reinterpret_cast<void*>(load_bias);
@@ -296,18 +302,6 @@ PayloadHandle payload_load(const char* path) {
 
     if (dyn_ph) {
         Elf_Addr dyn_vaddr = dyn_ph->p_vaddr;
-        // Map dyn_vaddr to our mapped address: find the segment containing it.
-        auto addr_to_mapped = [&](Elf_Addr vaddr) -> uint8_t* {
-            for (auto& s : segs) {
-                // segs store map base as vaddr; compute original vaddr range:
-                // We overwrote si.vaddr with map_start. Recover original:
-                // original_vaddr = map_start + (file_vaddr - map_start) ...
-                // Simpler: store original in a parallel vector. But we already
-                // overwrote. Let's recompute using the load bias:
-                // mapped = vaddr + load_bias
-            }
-            return nullptr;
-        };
         // Use load_bias translation: mapped_addr = vaddr + load_bias
         auto v2m = [&](Elf_Addr vaddr) -> uint8_t* {
             return reinterpret_cast<uint8_t*>(vaddr + load_bias);
@@ -415,14 +409,13 @@ PayloadHandle payload_load(const char* path) {
             size_t count = init_array_sz / sizeof(Elf_Addr);
             Elf_Addr* init_array =
                 reinterpret_cast<Elf_Addr*>(v2m(init_array_addr));
-            h.init_array = [init_array, count]() {
-                for (size_t i = 0; i < count; ++i) {
-                    if (init_array[i]) {
-                        auto fn = reinterpret_cast<void (*)(void)>(init_array[i]);
-                        fn();
-                    }
+            for (size_t i = 0; i < count; ++i) {
+                if (init_array[i]) {
+                    auto fn = reinterpret_cast<void (*)(void)>(init_array[i]);
+                    if (!h.init_array) h.init_array = fn;
+                    fn();
                 }
-            };
+            }
         }
     }
 
@@ -434,12 +427,9 @@ PayloadHandle payload_load(const char* path) {
         }
     }
 
+    close(fd);
     GLOGI("payload_load: loaded %s base=%p size=%zu init_array=%p",
           path, h.base, h.size, (void*)h.init_array);
-    return h;
-
-fail:
-    // Unmap any segments already mapped.
     return h;
 }
 

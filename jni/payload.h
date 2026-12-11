@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstddef>
 #include <GLES2/gl2.h>
 #include <GLES3/gl3.h>
 
@@ -37,6 +38,7 @@ void payload_shutdown();
 void payload_install_per_thread_hooks();
 
 // Interposed GL functions (called from resolver_hook trampolines)
+extern "C" {
 void  glDrawElements_hook(GLenum mode, GLsizei count, GLenum type,
                           const void* indices);
 void  glDrawArrays_hook(GLenum mode, GLint first, GLsizei count);
@@ -49,6 +51,7 @@ void  glShaderSource_hook(GLuint shader, GLsizei count,
                           const GLchar* const* string,
                           const GLint* length);
 GLuint glCreateShader_hook(GLenum type);
+}
 
 // Called from eglSwapBuffers hook to drain replay buffer.
 void payload_drain_replay_buffer();

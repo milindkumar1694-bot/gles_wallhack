@@ -16,7 +16,7 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
 
       - name: Setup Android NDK (r26d)
         id: setup-ndk
@@ -82,7 +82,7 @@ jobs:
           ls -lh "dist/${ZIP_NAME}"
 
       - name: Upload module zip artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: gles_wallhack-module
           path: dist/${{ env.ZIP_NAME }}
