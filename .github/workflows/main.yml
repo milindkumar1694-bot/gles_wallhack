@@ -1,41 +1,89 @@
-name: Build GLES Wallhack
-on: [push, workflow_dispatch]
+name: Build KernelSU Zygisk Module
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
 jobs:
   build:
+    name: Build arm64-v8a & armeabi-v7a
     runs-on: ubuntu-latest
+
     steps:
-      - uses: actions/checkout@v4
-      - name: Setup NDK
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Android NDK (r26d)
+        id: setup-ndk
         uses: nttld/setup-ndk@v1
         with:
-          ndk-version: r26c
-      - name: Get Zygisk Next headers
+          ndk-version: r26d
+          add-to-path: false
+
+      - name: Fetch Zygisk header (zygisk.hpp)
         run: |
-          git clone --depth=1 --filter=blob:none --sparse https://github.com/Dr-TSNG/ZygiskNext.git
-          cd ZygiskNext
-          git sparse-checkout set include/zygisk.hpp
-          cp include/zygisk.hpp $ANDROID_NDK/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/include/zygisk.hpp
-          echo "zygisk.hpp OK"
-      - name: Build arm64-v8a
+          mkdir -p "${{ runner.temp }}/zygisk-include"
+          curl -fsSL \
+            https://raw.githubusercontent.com/topjohnwu/zygisk-module-sample/master/module/jni/zygisk.hpp \
+            -o "${{ runner.temp }}/zygisk-include/zygisk.hpp"
+
+      - name: Build arm64-v8a and armeabi-v7a
+        env:
+          ANDROID_NDK: ${{ steps.setup-ndk.outputs.ndk-path }}
         run: |
-          cd gles_wallhack/jni
-          mkdir build-arm64 && cd build-arm64
-          cmake -DANDROID_ABI=arm64-v8a -DCMAKE_BUILD_TYPE=Release .. 2>&1
-          cmake --build . -j4 --verbose 2>&1
-          cp zygisk/arm64-v8a.so ../../zygisk/
-      - name: Build armeabi-v7a
+          # Keep only ANDROID_NDK set so CMakeLists.txt does not receive a multi-path list
+          unset ANDROID_NDK_HOME ANDROID_NDK_ROOT
+
+          for ABI in arm64-v8a armeabi-v7a; do
+            BUILD_DIR="jni/build-${ABI}"
+            cmake -S jni -B "${BUILD_DIR}" \
+              -DCMAKE_BUILD_TYPE=Release \
+              -DCMAKE_TOOLCHAIN_FILE="${ANDROID_NDK}/build/cmake/android.toolchain.cmake" \
+              -DANDROID_ABI="${ABI}" \
+              -DANDROID_PLATFORM=android-24 \
+              -DANDROID_STL=c++_static \
+              -DZYGISK_INCLUDE_DIR="${{ runner.temp }}/zygisk-include"
+
+            cmake --build "${BUILD_DIR}" --config Release -j"$(nproc)"
+
+            mkdir -p zygisk
+            SO_PATH=$(find "${BUILD_DIR}" -name "${ABI}.so" -type f | head -n 1)
+            if [ -z "${SO_PATH}" ]; then
+              echo "ERROR: Built library ${ABI}.so not found in ${BUILD_DIR}" >&2
+              exit 1
+            fi
+            cp "${SO_PATH}" "zygisk/${ABI}.so"
+          done
+
+          ls -lh zygisk/
+
+      - name: Package KernelSU module zip
         run: |
-          cd gles_wallhack/jni
-          mkdir build-armv7 && cd build-armv7
-          cmake -DANDROID_ABI=armeabi-v7a -DCMAKE_BUILD_TYPE=Release .. 2>&1
-          cmake --build . -j4 --verbose 2>&1
-          cp zygisk/armeabi-v7a.so ../../zygisk/
-      - name: Package zip
-        run: |
-          cd gles_wallhack
-          zip -r ../gles_wallhack-v1.0.0.zip . -x "jni/build*"
-      - name: Upload artifact
+          VERSION=$(grep -E '^version=' module.prop | cut -d'=' -f2- | tr -d '\r')
+          ZIP_NAME="gles_wallhack-v${VERSION}.zip"
+          mkdir -p dist
+
+          zip -r "dist/${ZIP_NAME}" \
+            module.prop \
+            customize.sh \
+            post-fs-data.sh \
+            service.sh \
+            uninstall.sh \
+            config.txt \
+            signatures.txt \
+            zygisk/
+
+          echo "ZIP_NAME=${ZIP_NAME}" >> "$GITHUB_ENV"
+          ls -lh "dist/${ZIP_NAME}"
+
+      - name: Upload module zip artifact
         uses: actions/upload-artifact@v4
         with:
           name: gles_wallhack-module
-          path: gles_wallhack-v1.0.0.zip
+          path: dist/${{ env.ZIP_NAME }}
+          if-no-files-found: error
