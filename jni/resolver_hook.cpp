@@ -55,6 +55,29 @@ static bool is_gles_or_egl_addr(void* addr) {
            strstr(fname, "angle") != nullptr;
 }
 
+extern "C" void* my_eglGetProcAddress(const char* procname) {
+    void* real_fn = reinterpret_cast<void*>(::eglGetProcAddress(procname));
+    if (!procname) return real_fn;
+
+    if (procname[0] == 'g' && procname[1] == 'l') {
+        void* hook = lookup_hook_for_gl_symbol(procname);
+        if (hook) {
+            if (real_fn) payload_register_orig(procname, real_fn);
+            return hook;
+        }
+    } else if (procname[0] == 'e' && procname[1] == 'g' && procname[2] == 'l') {
+        if (strcmp(procname, "eglMakeCurrent") == 0) {
+            if (real_fn) egl_hook_set_orig_make_current(real_fn);
+            return reinterpret_cast<void*>(&my_eglMakeCurrent);
+        }
+        if (strcmp(procname, "eglSwapBuffers") == 0) {
+            if (real_fn) egl_hook_set_orig_swap_buffers(real_fn);
+            return reinterpret_cast<void*>(&my_eglSwapBuffers);
+        }
+    }
+    return real_fn;
+}
+
 extern "C" void* my_dlsym(void* handle, const char* symbol) {
     void* real_fn = ::dlsym(handle, symbol);
     if (!symbol || !real_fn) return real_fn;
@@ -75,29 +98,6 @@ extern "C" void* my_dlsym(void* handle, const char* symbol) {
         }
         if (strcmp(symbol, "eglSwapBuffers") == 0 && is_gles_or_egl_addr(real_fn)) {
             egl_hook_set_orig_swap_buffers(real_fn);
-            return reinterpret_cast<void*>(&my_eglSwapBuffers);
-        }
-    }
-    return real_fn;
-}
-
-extern "C" void* my_eglGetProcAddress(const char* procname) {
-    void* real_fn = reinterpret_cast<void*>(::eglGetProcAddress(procname));
-    if (!procname) return real_fn;
-
-    if (procname[0] == 'g' && procname[1] == 'l') {
-        void* hook = lookup_hook_for_gl_symbol(procname);
-        if (hook) {
-            if (real_fn) payload_register_orig(procname, real_fn);
-            return hook;
-        }
-    } else if (procname[0] == 'e' && procname[1] == 'g' && procname[2] == 'l') {
-        if (strcmp(procname, "eglMakeCurrent") == 0) {
-            if (real_fn) egl_hook_set_orig_make_current(real_fn);
-            return reinterpret_cast<void*>(&my_eglMakeCurrent);
-        }
-        if (strcmp(procname, "eglSwapBuffers") == 0) {
-            if (real_fn) egl_hook_set_orig_swap_buffers(real_fn);
             return reinterpret_cast<void*>(&my_eglSwapBuffers);
         }
     }
