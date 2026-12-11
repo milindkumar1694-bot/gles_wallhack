@@ -31,8 +31,8 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
 # Output directories
-set(CMAKE_LIBRARY_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/libs/${ANDROID_ABI})
-set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/libs/${ANDROID_ABI})
+set(CMAKE_LIBRARY_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/libs/${ANDROID_ABI}/zygisk)
+set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/libs/${ANDROID_ABI}/zygisk)
 
 # Compiler flags
 set(COMMON_CXX_FLAGS
@@ -114,7 +114,7 @@ target_link_libraries(gles_wallhack PRIVATE log dl EGL GLESv2)
 
 # Set output name to match zygisk/<abi>.so expectation
 set_target_properties(gles_wallhack PROPERTIES
-    OUTPUT_NAME "zygisk/${ANDROID_ABI}"
+    OUTPUT_NAME "${ANDROID_ABI}"
     PREFIX ""
     SUFFIX ".so"
     ANDROID_SO_UNDEFINED off
@@ -129,7 +129,7 @@ install(TARGETS gles_wallhack
 # Custom target to copy .so files to module zygisk/ for packaging
 add_custom_target(copy_to_module
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
-        ${CMAKE_LIBRARY_OUTPUT_DIRECTORY}/zygisk/${ANDROID_ABI}.so
+        ${CMAKE_LIBRARY_OUTPUT_DIRECTORY}/${ANDROID_ABI}.so
         ${CMAKE_SOURCE_DIR}/../zygisk/${ANDROID_ABI}.so
     COMMENT "Copy ${ANDROID_ABI}.so to module zygisk/"
     VERBATIM

@@ -175,8 +175,8 @@ void egl_hook_install() {
         *reinterpret_cast<uint64_t*>(&code[2]) = hook_addr;
         __builtin___clear_cache(target, reinterpret_cast<char*>(target) + 16);
     };
-    write_branch(g_orig_make_current, reinterpret_cast<void*>(my_eglMakeCurrent));
-    write_branch(g_orig_swap_buffers, reinterpret_cast<void*>(my_eglSwapBuffers));
+    write_branch(reinterpret_cast<void*>(g_orig_make_current), reinterpret_cast<void*>(my_eglMakeCurrent));
+    write_branch(reinterpret_cast<void*>(g_orig_swap_buffers), reinterpret_cast<void*>(my_eglSwapBuffers));
 #elif defined(__ARM_ARCH)
     auto write_branch = [](void* target, void* hook) {
         uint32_t* code = reinterpret_cast<uint32_t*>(target);
@@ -186,8 +186,8 @@ void egl_hook_install() {
         code[1] = reinterpret_cast<uint32_t>(hook);
         __builtin___clear_cache(target, reinterpret_cast<char*>(target) + 8);
     };
-    write_branch(g_orig_make_current, reinterpret_cast<void*>(my_eglMakeCurrent));
-    write_branch(g_orig_swap_buffers, reinterpret_cast<void*>(my_eglSwapBuffers));
+    write_branch(reinterpret_cast<void*>(g_orig_make_current), reinterpret_cast<void*>(my_eglMakeCurrent));
+    write_branch(reinterpret_cast<void*>(g_orig_swap_buffers), reinterpret_cast<void*>(my_eglSwapBuffers));
 #endif
 
     GLOGI("egl_hook_install: hooks installed");

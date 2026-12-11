@@ -1,6 +1,7 @@
 #include "loader.h"
 
 #include <android/log.h>
+#include <elf.h>
 #include <link.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
@@ -73,16 +74,16 @@ using Elf_Sym = Elf32_Sym;
 
 // Relocation types
 #ifndef R_AARCH64_RELATIVE
-#define R_AARCH64_RELATIVE 1002
+#define R_AARCH64_RELATIVE 1027
 #endif
 #ifndef R_AARCH64_JUMP_SLOT
-#define R_AARCH64_JUMP_SLOT 1003
+#define R_AARCH64_JUMP_SLOT 1026
 #endif
 #ifndef R_AARCH64_GLOB_DAT
-#define R_AARCH64_GLOB_DAT 1002
+#define R_AARCH64_GLOB_DAT 1025
 #endif
 #ifndef R_AARCH64_ABS64
-#define R_AARCH64_ABS64 1001
+#define R_AARCH64_ABS64 257
 #endif
 
 #ifndef R_ARM_RELATIVE
@@ -411,7 +412,7 @@ PayloadHandle payload_load(const char* path) {
                 reinterpret_cast<Elf_Addr*>(v2m(init_array_addr));
             for (size_t i = 0; i < count; ++i) {
                 if (init_array[i]) {
-                    auto fn = reinterpret_cast<void (*)(void)>(init_array[i]);
+                    auto fn = reinterpret_cast<void (*)(void)>(static_cast<uintptr_t>(init_array[i]));
                     if (!h.init_array) h.init_array = fn;
                     fn();
                 }

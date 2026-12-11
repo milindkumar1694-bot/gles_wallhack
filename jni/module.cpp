@@ -4,8 +4,9 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
-#include <string>
+#include <cstdlib>
 #include <cstring>
+#include <string>
 
 #include "log.h"
 #include "payload.h"

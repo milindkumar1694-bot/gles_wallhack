@@ -170,11 +170,11 @@ void resolver_hook_install() {
     // Inline hook: overwrite the first instructions of dlsym and eglGetProcAddress
     // with a branch to our hook. We need RWX on the target page.
 #if defined(__aarch64__)
-    write_branch_arm64(g_orig_dlsym, reinterpret_cast<void*>(my_dlsym));
-    write_branch_arm64(g_orig_eglGetProcAddress, reinterpret_cast<void*>(my_eglGetProcAddress));
+    write_branch_arm64(reinterpret_cast<void*>(g_orig_dlsym), reinterpret_cast<void*>(my_dlsym));
+    write_branch_arm64(reinterpret_cast<void*>(g_orig_eglGetProcAddress), reinterpret_cast<void*>(my_eglGetProcAddress));
 #elif defined(__ARM_ARCH)
-    write_branch_arm32(g_orig_dlsym, reinterpret_cast<void*>(my_dlsym));
-    write_branch_arm32(g_orig_eglGetProcAddress, reinterpret_cast<void*>(my_eglGetProcAddress));
+    write_branch_arm32(reinterpret_cast<void*>(g_orig_dlsym), reinterpret_cast<void*>(my_dlsym));
+    write_branch_arm32(reinterpret_cast<void*>(g_orig_eglGetProcAddress), reinterpret_cast<void*>(my_eglGetProcAddress));
 #endif
 
     g_installed = true;
