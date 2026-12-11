@@ -62,9 +62,9 @@ static bool is_in_loaded_segments(const struct dl_phdr_info* info, Elf_Addr addr
     return false;
 }
 
-// Strict allowlist: only patch libunity.so so we never alter system libraries,
-// linker namespaces, or anti-cheat modules (e.g. libanogs.so).
-static bool should_hook_elf(const struct dl_phdr_info* info, Elf_Addr self_addr) {
+static bool matches_soname(const struct dl_phdr_info* info,
+                           const char* target_soname,
+                           Elf_Addr self_addr) {
     if (is_in_loaded_segments(info, self_addr)) {
         return false;
     }
@@ -72,7 +72,7 @@ static bool should_hook_elf(const struct dl_phdr_info* info, Elf_Addr self_addr)
     if (!name || name[0] == '\0') return false;
     const char* base = strrchr(name, '/');
     base = base ? (base + 1) : name;
-    return strcmp(base, "libunity.so") == 0;
+    return strcmp(base, target_soname) == 0;
 }
 
 static Elf_Addr resolve_dyn_ptr(const struct dl_phdr_info* info, Elf_Addr raw_ptr) {
@@ -104,8 +104,6 @@ static void patch_got_slot(Elf_Addr* slot, void* new_func, void** old_func,
         *slot = target;
     }
 
-    // Only restore read-only protection if the entire span lies strictly inside PT_GNU_RELRO
-    // so we never turn an adjacent writable .data/.got.plt slot read-only.
     if (relro_start < relro_end &&
         page_start >= static_cast<uintptr_t>(relro_start) &&
         (page_start + span) <= static_cast<uintptr_t>(relro_end)) {
@@ -114,6 +112,7 @@ static void patch_got_slot(Elf_Addr* slot, void* new_func, void** old_func,
 }
 
 struct ScanCtx {
+    const char* target_soname;
     const PltHookTarget* targets;
     size_t count;
     Elf_Addr self_addr;
@@ -135,7 +134,7 @@ static const PltHookTarget* find_target(const char* sym_name,
 static int phdr_callback(struct dl_phdr_info* info, size_t /*size*/, void* data) {
     auto* ctx = static_cast<ScanCtx*>(data);
     if (!info || !info->dlpi_phdr) return 0;
-    if (!should_hook_elf(info, ctx->self_addr)) return 0;
+    if (!matches_soname(info, ctx->target_soname, ctx->self_addr)) return 0;
 
     if (ctx->patched_bases->find(info->dlpi_addr) != ctx->patched_bases->end()) {
         return 0;
@@ -249,17 +248,19 @@ static int phdr_callback(struct dl_phdr_info* info, size_t /*size*/, void* data)
 
 } // namespace
 
-void plt_hook_scan_loaded(const PltHookTarget* targets, size_t count) {
-    if (!targets || count == 0) return;
+void plt_hook_scan_elf(const char* target_soname,
+                       const PltHookTarget* targets,
+                       size_t count) {
+    if (!target_soname || !targets || count == 0) return;
 
     static std::mutex g_scan_mutex;
     static std::unordered_set<Elf_Addr> g_patched_bases;
     static const uintptr_t kPageSize = static_cast<uintptr_t>(sysconf(_SC_PAGESIZE));
 
     const Elf_Addr self_addr = static_cast<Elf_Addr>(
-        reinterpret_cast<uintptr_t>(&plt_hook_scan_loaded));
+        reinterpret_cast<uintptr_t>(&plt_hook_scan_elf));
 
     std::lock_guard<std::mutex> lk(g_scan_mutex);
-    ScanCtx ctx{targets, count, self_addr, kPageSize, &g_patched_bases};
+    ScanCtx ctx{target_soname, targets, count, self_addr, kPageSize, &g_patched_bases};
     dl_iterate_phdr(phdr_callback, &ctx);
 }

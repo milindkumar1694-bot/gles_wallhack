@@ -133,7 +133,7 @@ public:
               TARGET_PROCESS, is_64_bit, sigs_.size());
 
         payload_init_with(config_, std::move(sigs_), moddir_, app_data_dir_);
-        resolver_hook_install();
+        resolver_hook_install(api);
     }
 
     void preServerSpecialize(ServerSpecializeArgs* /*args*/) override {

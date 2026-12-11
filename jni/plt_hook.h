@@ -8,8 +8,8 @@ struct PltHookTarget {
     void** old_func; // optional; updated only if currently null
 };
 
-// Scan all currently loaded ELFs via dl_iterate_phdr and patch any newly
-// loaded library's GOT/PLT slots matching `targets`. Skips our own module,
-// linker/vdso, and core C/dl runtime libraries. Thread-safe and idempotent
-// per loaded ELF base address.
-void plt_hook_scan_loaded(const PltHookTarget* targets, size_t count);
+// Scan loaded ELFs matching `target_soname` (basename, e.g. "libunity.so")
+// and patch their GOT/PLT slots matching `targets`. Idempotent per base.
+void plt_hook_scan_elf(const char* target_soname,
+                       const PltHookTarget* targets,
+                       size_t count);

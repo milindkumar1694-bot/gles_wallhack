@@ -24,33 +24,17 @@ if(NOT DEFINED ANDROID_STL)
     set(ANDROID_STL "c++_static" CACHE STRING "Android STL")
 endif()
 
-project(gles_wallhack LANGUAGES C CXX ASM)
+project(gles_wallhack LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
-# Fetch Dobby for safe instruction-relocated inline hooks on libEGL.so
-include(FetchContent)
-set(CMAKE_POLICY_DEFAULT_CMP0077 NEW)
-set(DOBBY_DEBUG OFF CACHE BOOL "" FORCE)
-set(NearBranch OFF CACHE BOOL "" FORCE)
-set(FullFloatingPointRegisterPack OFF CACHE BOOL "" FORCE)
-set(Plugin.SymbolResolver OFF CACHE BOOL "" FORCE)
-set(Plugin.ImportTableReplace OFF CACHE BOOL "" FORCE)
-set(Plugin.Android.BionicLinkerUtil OFF CACHE BOOL "" FORCE)
-set(DOBBY_BUILD_EXAMPLE OFF CACHE BOOL "" FORCE)
-set(DOBBY_BUILD_TEST OFF CACHE BOOL "" FORCE)
+# Output directories
+set(CMAKE_LIBRARY_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/libs/${ANDROID_ABI}/zygisk)
+set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/libs/${ANDROID_ABI}/zygisk)
 
-FetchContent_Declare(
-    dobby
-    GIT_REPOSITORY https://github.com/jmpews/Dobby.git
-    GIT_TAG        5dfc8546954ce3b3198132ab13fddb89ee92cdd7
-    GIT_SHALLOW    TRUE
-)
-FetchContent_MakeAvailable(dobby)
-
-# Compiler flags for gles_wallhack
+# Compiler flags
 set(COMMON_CXX_FLAGS
     -fPIC
     -fvisibility=hidden
@@ -58,6 +42,7 @@ set(COMMON_CXX_FLAGS
     -fno-rtti
     -ffunction-sections
     -fdata-sections
+    -flto=thin
     -Wall
     -Wextra
     -Wno-unused-parameter
@@ -68,6 +53,7 @@ set(COMMON_CXX_FLAGS
 
 # Linker flags
 set(COMMON_LINK_FLAGS
+    -flto=thin
     -Wl,--gc-sections
     -Wl,--exclude-libs,ALL
     -Wl,--strip-all
@@ -126,12 +112,10 @@ elseif(ANDROID_ABI STREQUAL "armeabi-v7a")
 endif()
 
 target_link_options(gles_wallhack PRIVATE ${COMMON_LINK_FLAGS})
-target_link_libraries(gles_wallhack PRIVATE dobby_static log dl EGL GLESv2)
+target_link_libraries(gles_wallhack PRIVATE log dl EGL GLESv2)
 
-# Set output name and directory ONLY on gles_wallhack so dobby's shared target doesn't collide
+# Set output name to match zygisk/<abi>.so expectation
 set_target_properties(gles_wallhack PROPERTIES
-    LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/libs/${ANDROID_ABI}/zygisk"
-    RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/libs/${ANDROID_ABI}/zygisk"
     OUTPUT_NAME "${ANDROID_ABI}"
     PREFIX ""
     SUFFIX ".so"
@@ -147,8 +131,8 @@ install(TARGETS gles_wallhack
 # Custom target to copy .so files to module zygisk/ for packaging
 add_custom_target(copy_to_module
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
-        "${CMAKE_BINARY_DIR}/libs/${ANDROID_ABI}/zygisk/${ANDROID_ABI}.so"
-        "${CMAKE_SOURCE_DIR}/../zygisk/${ANDROID_ABI}.so"
+        ${CMAKE_LIBRARY_OUTPUT_DIRECTORY}/${ANDROID_ABI}.so
+        ${CMAKE_SOURCE_DIR}/../zygisk/${ANDROID_ABI}.so
     COMMENT "Copy ${ANDROID_ABI}.so to module zygisk/"
     VERBATIM
 )
