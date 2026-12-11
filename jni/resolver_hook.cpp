@@ -98,21 +98,21 @@ static void write_branch_arm64(void* target_addr, void* hook_addr) {
     // br x17 -> 0xd61f0220
     // .quad hook_addr
     uint64_t hook = reinterpret_cast<uint64_t>(hook_addr);
-    mprotect(reinterpret_cast<void*>((reinterpret_cast<uintptr_t>(target_addr) & ~0xfff)), 0x1000, PROT_READ | PROT_WRITE | PROT_EXEC);
+    mprotect(reinterpret_cast<void*>(reinterpret_cast<uintptr_t>(target_addr) & ~uintptr_t(0xfff)), 0x1000, PROT_READ | PROT_WRITE | PROT_EXEC);
     code[0] = 0x58000051;  // ldr x17, [pc, #4]
     code[1] = 0xd61f0220;  // br x17
     *reinterpret_cast<uint64_t*>(&code[2]) = hook;
-    __builtin___clear_cache(target_addr, reinterpret_cast<char*>(target_addr) + 16);
+    __builtin___clear_cache(reinterpret_cast<char*>(target_addr), reinterpret_cast<char*>(target_addr) + 16);
 }
 #elif defined(__ARM_ARCH)
 // Arm32: ldr pc, [pc, #-4] ; .word hook_addr
 // 8 bytes: ldr pc, [pc, #-4] is 0xe51ff004, then the address
 static void write_branch_arm32(void* target_addr, void* hook_addr) {
     uint32_t* code = reinterpret_cast<uint32_t*>(target_addr);
-    mprotect(reinterpret_cast<void*>((reinterpret_cast<uintptr_t>(target_addr) & ~0xfff)), 0x1000, PROT_READ | PROT_WRITE | PROT_EXEC);
+    mprotect(reinterpret_cast<void*>(reinterpret_cast<uintptr_t>(target_addr) & ~uintptr_t(0xfff)), 0x1000, PROT_READ | PROT_WRITE | PROT_EXEC);
     code[0] = 0xe51ff004;  // ldr pc, [pc, #-4]
     code[1] = reinterpret_cast<uint32_t>(hook_addr);
-    __builtin___clear_cache(target_addr, reinterpret_cast<char*>(target_addr) + 8);
+    __builtin___clear_cache(reinterpret_cast<char*>(target_addr), reinterpret_cast<char*>(target_addr) + 8);
 }
 #endif
 

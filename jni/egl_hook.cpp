@@ -168,23 +168,23 @@ void egl_hook_install() {
     auto write_branch = [](void* target, void* hook) {
         uint32_t* code = reinterpret_cast<uint32_t*>(target);
         uint64_t hook_addr = reinterpret_cast<uint64_t>(hook);
-        mprotect(reinterpret_cast<void*>((reinterpret_cast<uintptr_t>(target) & ~0xfff)), 0x1000,
+        mprotect(reinterpret_cast<void*>(reinterpret_cast<uintptr_t>(target) & ~uintptr_t(0xfff)), 0x1000,
                  PROT_READ | PROT_WRITE | PROT_EXEC);
         code[0] = 0x58000051;  // ldr x17, [pc, #4]
         code[1] = 0xd61f0220;  // br x17
         *reinterpret_cast<uint64_t*>(&code[2]) = hook_addr;
-        __builtin___clear_cache(target, reinterpret_cast<char*>(target) + 16);
+        __builtin___clear_cache(reinterpret_cast<char*>(target), reinterpret_cast<char*>(target) + 16);
     };
     write_branch(reinterpret_cast<void*>(g_orig_make_current), reinterpret_cast<void*>(my_eglMakeCurrent));
     write_branch(reinterpret_cast<void*>(g_orig_swap_buffers), reinterpret_cast<void*>(my_eglSwapBuffers));
 #elif defined(__ARM_ARCH)
     auto write_branch = [](void* target, void* hook) {
         uint32_t* code = reinterpret_cast<uint32_t*>(target);
-        mprotect(reinterpret_cast<void*>((reinterpret_cast<uintptr_t>(target) & ~0xfff)), 0x1000,
+        mprotect(reinterpret_cast<void*>(reinterpret_cast<uintptr_t>(target) & ~uintptr_t(0xfff)), 0x1000,
                  PROT_READ | PROT_WRITE | PROT_EXEC);
         code[0] = 0xe51ff004;  // ldr pc, [pc, #-4]
         code[1] = reinterpret_cast<uint32_t>(hook);
-        __builtin___clear_cache(target, reinterpret_cast<char*>(target) + 8);
+        __builtin___clear_cache(reinterpret_cast<char*>(target), reinterpret_cast<char*>(target) + 8);
     };
     write_branch(reinterpret_cast<void*>(g_orig_make_current), reinterpret_cast<void*>(my_eglMakeCurrent));
     write_branch(reinterpret_cast<void*>(g_orig_swap_buffers), reinterpret_cast<void*>(my_eglSwapBuffers));
