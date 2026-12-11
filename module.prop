@@ -1,0 +1,6 @@
+id=gles_wallhack
+name=GLES Wallhack (KernelSU + Zygisk Next)
+version=1.0.0
+versionCode=1
+author=KernelSU Module
+description=OpenGL ES wallhack module for com.dts.freefiremax. Hooks glDrawElements/glDrawArrays/glDrawElementsInstanced via inline dlsym/eglGetProcAddress hooks on Mali-G720. Supports arm64-v8a and armeabi-v7a. Requires KernelSU with Zygisk Next. OpenGL ES only. No Magisk, no resetprop.

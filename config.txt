@@ -1,0 +1,26 @@
+# gles_wallhack configuration
+# Lines starting with '#' are comments.
+# Format: key=value
+
+# enabled=1  | 0=disabled (module still loads but all hooks pass through)
+enabled=1
+
+# mode=range  |  range=glDepthRange(0,0)  |  always=glDepthFunc(GL_ALWAYS)
+# range is the default; it keeps the depth buffer near-zero so geometry
+# behind occluders still writes depth (safer, less visually obvious).
+mode=range
+
+# replay=0  |  1=enabled (drain captured draws at eglSwapBuffers)
+# Default 0: Unity sorts opaque front-to-back; near occluders are already
+# submitted first, so replaying at swap time would paint players over the HUD
+# and minimap. Keep replay=1 as a fallback for scenes where something draws late.
+replay=0
+
+# learn=0  |  1=enabled (log every distinct draw signature to CSV)
+# Emits {count,type,stride,shader_hash} tuples once to
+# MODDIR/log/draws-<pid>.csv, capped at 4096 lines.
+learn=0
+
+# debug=0  |  1=verbose logcat + run.log
+# A chatty logcat is a timing signal; keep debug=0 in production.
+debug=0

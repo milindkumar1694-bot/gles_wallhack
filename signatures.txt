@@ -1,0 +1,32 @@
+# gles_wallhack signature database
+# One target per line. '#' comments. key=value pairs:
+#   shader_hash=  FNV-1a over glShaderSource source, truncated to 16 hex chars
+#   index_count=  expected index count (compared as band ± tolerance)
+#   tolerance=    index_count tolerance band (default 32)
+#   stride=       vertex stride in bytes
+#   mode=         range | always  (overrides config.txt mode)
+#   enabled=      0 | 1  (per-signature enable)
+#
+# Primary anchor: shader_hash on variants whose source declares bone matrices
+# / skinning uniforms, plus a stride that includes bone weights. Skins change
+# textures, not geometry, so these stay stable across cosmetics.
+#
+# Build the DB in Training Grounds across several LOD distances, then reject
+# any signature that also fires on terrain or skybox.
+
+# Example — player character skinned mesh (replace hashes with values from
+# learn-mode output):
+# shader_hash=3f1a9c2e7d4b8f6a
+# index_count=4096
+# tolerance=32
+# stride=44
+# mode=range
+# enabled=1
+
+# Example — player character static mesh:
+# shader_hash=a7b2c3d4e5f60718
+# index_count=8192
+# tolerance=32
+# stride=32
+# mode=range
+# enabled=1
