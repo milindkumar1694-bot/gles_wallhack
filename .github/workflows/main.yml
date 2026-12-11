@@ -17,15 +17,15 @@ jobs:
         run: |
           cd gles_wallhack/jni
           mkdir build-arm64 && cd build-arm64
-          cmake -DANDROID_ABI=arm64-v8a -DCMAKE_BUILD_TYPE=Release ..
-          cmake --build . -j4
+          cmake -DANDROID_ABI=arm64-v8a -DCMAKE_BUILD_TYPE=Release .. 2>&1
+          cmake --build . -j4 --verbose 2>&1
           cp zygisk/arm64-v8a.so ../../zygisk/
       - name: Build armeabi-v7a
         run: |
           cd gles_wallhack/jni
           mkdir build-armv7 && cd build-armv7
-          cmake -DANDROID_ABI=armeabi-v7a -DCMAKE_BUILD_TYPE=Release ..
-          cmake --build . -j4
+          cmake -DANDROID_ABI=armeabi-v7a -DCMAKE_BUILD_TYPE=Release .. 2>&1
+          cmake --build . -j4 --verbose 2>&1
           cp zygisk/armeabi-v7a.so ../../zygisk/
       - name: Package zip
         run: |
